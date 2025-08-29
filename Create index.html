@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Interactive SCBA Calculator</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa4b2;--accent:#38bdf8;--glass:rgba(255,255,255,0.03)}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial}
+    body{background:linear-gradient(180deg,#071020 0%, #081428 100%);color:#e6eef6;padding:28px;box-sizing:border-box}
+    .container{max-width:980px;margin:0 auto}
+    .card{background:linear-gradient(180deg,var(--glass), rgba(255,255,255,0.02));border-radius:12px;padding:18px;box-shadow:0 6px 18px rgba(2,6,23,0.7);border:1px solid rgba(255,255,255,0.03)}
+    h1{margin:0 0 8px;font-size:20px}
+    p.lead{margin:0 0 14px;color:var(--muted);font-size:13px}
+    .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+    label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+    input[type=number],select{width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;font-size:14px}
+    .row{display:flex;gap:10px}
+    button{background:var(--accent);color:#022;border:none;padding:9px 12px;border-radius:10px;cursor:pointer;font-weight:600}
+    button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px 10px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.03);font-size:13px}
+    .presets{display:flex;gap:8px;flex-wrap:wrap}
+    .chip{padding:6px 8px;border-radius:999px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.03);cursor:pointer;font-size:13px}
+    .result{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:10px;margin-top:12px}
+    .small{font-size:12px;color:var(--muted)}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    footer{margin-top:14px;color:var(--muted);font-size:12px}
+    @media(max-width:720px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Interactive SCBA Calculator</h1>
+      <p class="lead">Masukkan parameter tabung dan laju napas (RR). Kalkulator ini menghitung: <strong>FD</strong> (Full Duration), <strong>SM</strong> (Safety Margin - berbasis alarm), dan <strong>WD</strong> (Working Duration). Hasil dapat diunduh sebagai CSV.</p>
+
+      <div class="grid">
+        <div>
+          <label>Volume tabung (L)</label>
+          <input id="volume" type="number" step="0.1" min="0.1" value="6.8">
+        </div>
+        <div>
+          <label>Tekanan isi (bar)</label>
+          <input id="pressure" type="number" step="1" min="1" value="300">
+        </div>
+
+        <div>
+          <label>Laju konsumsi (RR) — L/menit</label>
+          <input id="rr" type="number" step="0.1" min="1" value="40">
+        </div>
+        <div>
+          <label>Alarm rendah (bar)</label>
+          <input id="alarm" type="number" step="1" min="1" value="55">
+        </div>
+
+        <div>
+          <label>Safety margin tetap (menit) — alternatif</label>
+          <input id="sm_fixed" type="number" step="0.1" min="0" value="10">
+        </div>
+
+        <div>
+          <label>Mode SM</label>
+          <select id="sm_mode">
+            <option value="both">Tampilkan keduanya (alarm &amp; fixed)</option>
+            <option value="alarm">Hanya alarm-based SM</option>
+            <option value="fixed">Hanya fixed SM</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;" class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div class="small">Presets: pilih cepat ukuran/tekanan umum</div>
+          <div class="presets" id="presets">
+            <!-- chips injected by JS -->
+          </div>
+        </div>
+        <div class="controls">
+          <button id="calcBtn">Hitung</button>
+          <button id="resetBtn" class="ghost">Reset</button>
+          <button id="csvBtn" class="ghost">Unduh CSV</button>
+          <button id="copyBtn" class="ghost">Salin hasil</button>
+        </div>
+
+        <div id="results" class="result" aria-live="polite">
+          <!-- results injected -->
+          <div class="small">Belum ada perhitungan. Klik <strong>Hitung</strong>.</div>
+        </div>
+      </div>
+
+      <table id="historyTable" class="card" style="margin-top:12px;display:none">
+        <thead><tr><th>#</th><th>Volume (L)</th><th>Press (bar)</th><th>RR (L/min)</th><th>FD (min)</th><th>SM alarm (min)</th><th>WD alarm (min)</th><th>SM fixed (min)</th><th>WD fixed (min)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <footer>Catatan: rumus yang digunakan FD = (V × P) / RR ; SM_alarm = (V × P_alarm) / RR ; WD = FD − SM. Gunakan RR aktual tim Anda untuk akurasi lapangan.</footer>
+    </div>
+  </div>
+
+  <script>
+    // Preset sizes and pressures commonly used
+    const presets = [
+      {label:'3.0 L @ 200 bar', v:3.0, p:200},
+      {label:'4.5 L @ 225 bar', v:4.5, p:225},
+      {label:'6.8 L @ 300 bar', v:6.8, p:300},
+      {label:'9.0 L @ 300 bar', v:9.0, p:300},
+      {label:'9.0 L @ 450 bar', v:9.0, p:450}
+    ];
+
+    const presetsWrap = document.getElementById('presets');
+    presets.forEach(p=>{
+      const chip = document.createElement('button'); chip.className='chip'; chip.type='button'; chip.textContent=p.label;
+      chip.addEventListener('click',()=>{
+        document.getElementById('volume').value = p.v;
+        document.getElementById('pressure').value = p.p;
+      });
+      presetsWrap.appendChild(chip);
+    });
+
+    const calcBtn = document.getElementById('calcBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const resultsDiv = document.getElementById('results');
+    const historyTable = document.getElementById('historyTable');
+    const tbody = historyTable.querySelector('tbody');
+    const csvBtn = document.getElementById('csvBtn');
+    const copyBtn = document.getElementById('copyBtn');
+
+    let history = [];
+
+    function round2(x){ return Math.round(x*100)/100; }
+
+    function calculateOne(V,P,RR,AlarmBar,SM_fixed){
+      const FD = (V * P) / RR;
+      const SM_alarm = (V * AlarmBar) / RR;
+      const WD_alarm = FD - SM_alarm;
+      const WD_fixed = FD - SM_fixed;
+      return {FD,SM_alarm,WD_alarm,WD_fixed};
+    }
+
+    function updateHistoryTable(){
+      if(history.length===0){ historyTable.style.display='none'; return; }
+      historyTable.style.display='table';
+      tbody.innerHTML='';
+      history.forEach((h,i)=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${i+1}</td><td>${h.V}</td><td>${h.P}</td><td>${h.RR}</td><td>${round2(h.FD)}</td><td>${round2(h.SM_alarm)}</td><td>${round2(h.WD_alarm)}</td><td>${round2(h.SM_fixed)}</td><td>${round2(h.WD_fixed)}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    calcBtn.addEventListener('click',()=>{
+      const V = parseFloat(document.getElementById('volume').value) || 0;
+      const P = parseFloat(document.getElementById('pressure').value) || 0;
+      const RR = parseFloat(document.getElementById('rr').value) || 1;
+      const AlarmBar = parseFloat(document.getElementById('alarm').value) || 1;
+      const SM_fixed = parseFloat(document.getElementById('sm_fixed').value) || 0;
+      const mode = document.getElementById('sm_mode').value;
+
+      if(V<=0 || P<=0 || RR<=0){
+        resultsDiv.innerHTML = '<div class="small" style="color:#ffb4b4">Masukkan nilai Volume, Tekanan, dan RR yang valid (lebih dari 0).</div>';
+        return;
+      }
+
+      const res = calculateOne(V,P,RR,AlarmBar,SM_fixed);
+
+      let html = `<div><strong>Hasil perhitungan</strong></div><div class="small" style="margin-top:8px">FD = (V × P) / RR</div><div style="margin-top:8px">`;
+      html += `<div>Full Duration (FD): <strong>${round2(res.FD)} menit</strong></div>`;
+      if(mode==='both' || mode==='alarm'){
+        html += `<div>Safety Margin (alarm @ ${AlarmBar} bar): <strong>${round2(res.SM_alarm)} menit</strong></div>`;
+        html += `<div>Working Duration (WD) before alarm-based SM: <strong>${round2(res.WD_alarm)} menit</strong></div>`;
+      }
+      if(mode==='both' || mode==='fixed'){
+        html += `<div>Safety Margin (fixed): <strong>${round2(SM_fixed)} menit</strong></div>`;
+        html += `<div>Working Duration (WD) using fixed SM: <strong>${round2(res.WD_fixed)} menit</strong></div>`;
+      }
+      html += `</div>`;
+
+      resultsDiv.innerHTML = html;
+
+      // save to history
+      history.unshift({V,P,RR,FD:res.FD,SM_alarm:res.SM_alarm,WD_alarm:res.WD_alarm,SM_fixed,WD_fixed:res.WD_fixed});
+      if(history.length>20) history.pop();
+      updateHistoryTable();
+    });
+
+    resetBtn.addEventListener('click',()=>{
+      document.getElementById('volume').value = 6.8;
+      document.getElementById('pressure').value = 300;
+      document.getElementById('rr').value = 40;
+      document.getElementById('alarm').value = 55;
+      document.getElementById('sm_fixed').value = 10;
+      document.getElementById('sm_mode').value = 'both';
+      resultsDiv.innerHTML = '<div class="small">Belum ada perhitungan. Klik <strong>Hitung</strong>.</div>';
+      history = [];
+      updateHistoryTable();
+    });
+
+    csvBtn.addEventListener('click',()=>{
+      if(history.length===0){ alert('Belum ada hasil untuk diunduh. Silakan klik Hitung terlebih dahulu.'); return; }
+      const header = ['Volume_L','Pressure_bar','RR_L_per_min','FD_min','SM_alarm_min','WD_alarm_min','SM_fixed_min','WD_fixed_min'];
+      const rows = history.map(h=>[h.V,h.P,h.RR,round2(h.FD),round2(h.SM_alarm),round2(h.WD_alarm),round2(h.SM_fixed),round2(h.WD_fixed)]);
+      const csvContent = [header.join(','), ...rows.map(r=>r.join(','))].join('\n');
+      const blob = new Blob([csvContent], {type: 'text/csv;charset=utf-8;'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'scba_results.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+
+    copyBtn.addEventListener('click',()=>{
+      if(history.length===0){ alert('Belum ada hasil untuk disalin. Klik Hitung terlebih dahulu.'); return; }
+      const latest = history[0];
+      const text = `Volume ${latest.V} L, Press ${latest.P} bar, RR ${latest.RR} L/min\nFD: ${round2(latest.FD)} min\nSM alarm: ${round2(latest.SM_alarm)} min\nWD alarm: ${round2(latest.WD_alarm)} min\nSM fixed: ${round2(latest.SM_fixed)} min\nWD fixed: ${round2(latest.WD_fixed)} min`;
+      navigator.clipboard?.writeText(text).then(()=>{
+        alert('Hasil disalin ke clipboard.');
+      }).catch(()=>{ alert('Gagal menyalin. Browser mungkin tidak mengizinkan akses clipboard.'); });
+    });
+
+    // initialize
+    document.getElementById('volume').dispatchEvent(new Event('change'));
+  </script>
+</body>
+        </html>
